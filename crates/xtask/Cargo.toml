@@ -1,0 +1,9 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+snn-core = { path = "../snn-core" }
+serialport = "4"
+flate2 = "1"
