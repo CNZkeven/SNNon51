@@ -4,4 +4,5 @@ members = [
     "crates/snn-core",
     "crates/snn-train",
     "crates/xtask",
+    "crates/snn-gui",
 ]
