@@ -3,4 +3,5 @@ resolver = "2"
 members = [
     "crates/snn-core",
     "crates/snn-train",
+    "crates/xtask",
 ]
