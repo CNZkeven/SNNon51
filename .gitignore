@@ -1,0 +1,7 @@
+target/
+data/
+firmware-c51/build/
+.superpowers/
+.worktrees/
+**/*.exe
+**/*.pdb
