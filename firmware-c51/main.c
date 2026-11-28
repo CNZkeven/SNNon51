@@ -154,8 +154,7 @@ void main(void) {
                     display_set_mode(MODE_SEG);
                     uart_send_byte('S');
                 } else if (cmd_op == CMD_MODE_TOGGLE) {
-                    display_toggle_mode();
-                    uart_send_byte((display_get_mode() == MODE_MATRIX) ? 'M' : 'S');
+                    uart_send_byte((display_toggle_mode() == MODE_MATRIX) ? 'M' : 'S');
                 }
                 state = STATE_WAIT_HEAD;
             } else if (byte == FRAME_HEAD) {

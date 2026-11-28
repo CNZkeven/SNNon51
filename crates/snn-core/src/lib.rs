@@ -136,7 +136,7 @@ pub fn predict_int(model: &QuantizedSnn<'_>, img: &[u8; 8]) -> (u8, [u8; OUT_SIZ
 
     // 2. Time-step simulation (T = 8).
     for _ in 0..TIME_STEPS {
-        let mut hid_spikes = [0u8; 4];
+        let mut hid_spikes = [0u8; HID_SIZE.div_ceil(8)];
 
         // Hidden layer LIF update.
         for j in 0..HID_SIZE {

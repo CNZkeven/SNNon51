@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use snn_core::{pack_cmd_frame, pack_uart_frame, CMD_MODE_MATRIX, CMD_MODE_SEG};
+use snn_core::{default_model, pack_cmd_frame, pack_uart_frame, predict_int, CMD_MODE_MATRIX, CMD_MODE_SEG};
 use xtask::{enforce_stc89c52_limits, gunzip_bytes, parse_mem_report, sample_digit_bitmaps};
 
 const MNIST_FILES: [&str; 4] = [
@@ -263,37 +263,64 @@ fn cmd_sim_fw() -> Result<(), String> {
     let sim_dir = env::temp_dir().join("stc51_snn_sim");
     fs::create_dir_all(&sim_dir)
         .map_err(|e| format!("failed to create {}: {e}", sim_dir.display()))?;
+    let local_ihx = sim_dir.join("fw.ihx");
+    fs::copy(&ihx_path, &local_ihx)
+        .map_err(|e| format!("failed to copy {} into sim dir: {e}", ihx_path.display()))?;
     let in_path = sim_dir.join("uart_in.bin");
     let out_path = sim_dir.join("uart_out.bin");
-    let cfg_path = sim_dir.join("sim.cfg");
 
     let digits = sample_digit_bitmaps();
+    let model = default_model();
+    let (exp_0, _) = predict_int(&model, &digits[0]);
+    let (exp_5, _) = predict_int(&model, &digits[5]);
+
     let mut payload = Vec::new();
     payload.extend_from_slice(&pack_cmd_frame(CMD_MODE_MATRIX));
     payload.extend_from_slice(&pack_uart_frame(&digits[0]));
     payload.extend_from_slice(&pack_uart_frame(&digits[5]));
+    payload.extend_from_slice(&pack_cmd_frame(CMD_MODE_SEG));
     fs::write(&in_path, &payload)
         .map_err(|e| format!("failed to write {}: {e}", in_path.display()))?;
     let _ = fs::remove_file(&out_path);
-    fs::write(&cfg_path, "run 300ms\nquit\n")
-        .map_err(|e| format!("failed to write {}: {e}", cfg_path.display()))?;
 
-    let serial_opt = format!("in={},out={},raw", in_path.display(), out_path.display());
-    let output = match Command::new("s51")
-        .args(["-t", "8052", "-X", "12M", "-q", "-S"])
-        .arg(&serial_opt)
-        .arg("-C")
-        .arg(&cfg_path)
-        .arg(&ihx_path)
-        .stdin(Stdio::null())
-        .output()
-    {
-        Ok(out) => out,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            println!("s51 simulator not found in PATH; skipping simulation.");
-            return Ok(());
+    let script_cmds = "step 1800 ms\nquit\n";
+    let mut output = None;
+    for sim_bin in ["s51", "ucsim_51"] {
+        let mut child = match Command::new(sim_bin)
+            .current_dir(&sim_dir)
+            .args([
+                "-t",
+                "C52",
+                "-X",
+                "12M",
+                "-q",
+                "-S",
+                "uart=0,in=uart_in.bin,out=uart_out.bin,raw",
+                "fw.ihx",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("failed to invoke {sim_bin}: {e}")),
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(script_cmds.as_bytes());
         }
-        Err(e) => return Err(format!("failed to invoke s51: {e}")),
+        output = Some(
+            child
+                .wait_with_output()
+                .map_err(|e| format!("failed waiting for {sim_bin}: {e}"))?,
+        );
+        break;
+    }
+
+    let Some(output) = output else {
+        println!("s51 / ucsim_51 simulator not found in PATH; skipping simulation.");
+        return Ok(());
     };
 
     if !output.status.success() {
@@ -305,11 +332,19 @@ fn cmd_sim_fw() -> Result<(), String> {
     }
 
     let rx = fs::read(&out_path).unwrap_or_default();
+    let expected = [b'M', b'0' + exp_0, b'0' + exp_5, b'S'];
     println!(
-        "s51 simulation completed cleanly; UART TX bytes ({}): {:?}",
+        "s51 simulation UART TX ({} bytes): {:?} | expected: {:?}",
         rx.len(),
-        String::from_utf8_lossy(&rx)
+        String::from_utf8_lossy(&rx),
+        String::from_utf8_lossy(&expected)
     );
+    if rx != expected {
+        return Err(format!(
+            "s51 UART output mismatch: got {:?}, expected {:?}",
+            rx, expected
+        ));
+    }
     Ok(())
 }
 
@@ -372,7 +407,7 @@ fn cmd_test_uart(args: &[String]) -> Result<(), String> {
 
     println!("Opening {port_name} at {baud} bps ...");
     let mut port = serialport::new(port_name, baud)
-        .timeout(Duration::from_millis(1200))
+        .timeout(Duration::from_millis(2000))
         .open()
         .map_err(|e| format!("failed to open serial port {port_name}: {e}"))?;
 
@@ -407,10 +442,15 @@ fn cmd_test_uart(args: &[String]) -> Result<(), String> {
         println!("Digit {digit} -> MCU replied '{ch}' ({elapsed} ms)");
     }
 
-    // Exercise 7-segment mode command helper as well, then restore matrix mode.
+    // Exercise 7-segment mode command helper and verify ack, then restore matrix mode.
     let seg_cmd = pack_cmd_frame(CMD_MODE_SEG);
-    let _ = port.write_all(&seg_cmd);
-    let _ = port.flush();
+    if port.write_all(&seg_cmd).and_then(|_| port.flush()).is_ok()
+        && port.read_exact(&mut ack).is_ok()
+    {
+        println!("7-Seg ack: {:?}", ack[0] as char);
+    }
+    let _ = port.write_all(&mode_cmd).and_then(|_| port.flush());
+    let _ = port.read_exact(&mut ack);
 
     println!("UART test finished: {ok_count}/10 patterns matched expected digit");
     Ok(())

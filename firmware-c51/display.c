@@ -96,6 +96,7 @@ void display_set_mode(uint8_t m) {
     uint8_t ea_save = EA;
     EA = 0;
     s_mode = (m == MODE_SEG) ? MODE_SEG : MODE_MATRIX;
+    s_scan_idx = 0U;
     EA = ea_save;
 }
 
@@ -103,11 +104,15 @@ uint8_t display_get_mode(void) {
     return s_mode;
 }
 
-void display_toggle_mode(void) {
+uint8_t display_toggle_mode(void) {
+    uint8_t next;
     uint8_t ea_save = EA;
     EA = 0;
-    s_mode = (s_mode == MODE_MATRIX) ? MODE_SEG : MODE_MATRIX;
+    next = (s_mode == MODE_MATRIX) ? MODE_SEG : MODE_MATRIX;
+    s_mode = next;
+    s_scan_idx = 0U;
     EA = ea_save;
+    return next;
 }
 
 void display_tick_1ms(void) {

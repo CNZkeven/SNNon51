@@ -32,13 +32,13 @@ fn format_weights_header(
     vth2: i16,
 ) -> String {
     let mut s = String::with_capacity(16 * 1024);
-    s.push_str("#ifndef SNN_WEIGHTS_H\n#define SNN_WEIGHTS_H\n\n");
+    s.push_str("#ifndef __SNN_WEIGHTS_H__\n#define __SNN_WEIGHTS_H__\n\n");
     s.push_str("#include <stdint.h>\n\n");
     s.push_str("#ifndef __SDCC\n#ifndef __code\n#define __code\n#endif\n#endif\n\n");
     let _ = writeln!(s, "#define SNN_IN_SIZE    {IN_SIZE}");
     let _ = writeln!(s, "#define SNN_HID_SIZE   {HID_SIZE}");
     let _ = writeln!(s, "#define SNN_OUT_SIZE   {OUT_SIZE}");
-    s.push_str("#define SNN_TIME_STEPS 8\n");
+    s.push_str("#define SNN_STEPS      8\n");
     let _ = writeln!(s, "#define SNN_VTH1       {vth1}");
     let _ = writeln!(s, "#define SNN_VTH2       {vth2}\n");
 

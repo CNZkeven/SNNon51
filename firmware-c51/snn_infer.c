@@ -50,7 +50,7 @@ uint8_t snn_predict(const uint8_t *img) {
     }
 
     /* 2. Time-step simulation (T = 8). */
-    for (t = 0; t < SNN_TIME_STEPS; t++) {
+    for (t = 0; t < SNN_STEPS; t++) {
         hid_spikes[0] = 0;
         hid_spikes[1] = 0;
         hid_spikes[2] = 0;

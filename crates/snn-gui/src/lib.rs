@@ -305,7 +305,7 @@ impl SerialWorker {
     pub fn spawn_real() -> Self {
         Self::spawn(Box::new(|port, baud| {
             let opened = serialport::new(port, baud)
-                .timeout(Duration::from_millis(800))
+                .timeout(Duration::from_millis(2000))
                 .open()
                 .map_err(|e| format!("Failed to open {port} @ {baud}: {e}"))?;
             Ok(Box::new(RealSerialTransport { port: opened }))

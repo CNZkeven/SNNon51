@@ -102,3 +102,37 @@ fn test_predict_int_lif_clamp_negative_and_tie_break() {
     let (tie_digit_9, _) = predict_int(&tie_model_9, &[0u8; 8]);
     assert_eq!(tie_digit_9, 9);
 }
+
+#[test]
+fn test_negative_clamp_resets_before_subsequent_positive_pulse() {
+    // Neuron 0 has strong negative bias (-100) so at t=0 its potential would be -100,
+    // which must clamp to 0 rather than staying negative and attenuating later spikes.
+    let w1 = [[0i8; HID_SIZE]; IN_SIZE];
+    let b1 = [0i16; HID_SIZE];
+    let mut w1_mod = w1;
+    w1_mod[0][0] = 60;
+    let mut b1_mod = b1;
+    b1_mod[0] = 60; // i1[0] = 60 -> fires every 2 steps (t=1,3,5,7)
+
+    let mut w2 = [[0i8; OUT_SIZE]; HID_SIZE];
+    w2[0][3] = 100; // fires on hidden spike at t=1 (after t=0 had no spike!)
+    let mut b2 = [0i16; OUT_SIZE];
+    b2[3] = -40; // At t=0: v2[3] = -40 -> MUST clamp to 0 (if unclamped: t=1 gives -30 - 40 + 100 = 30 < 65; if clamped: 0 - 40 + 100 = 60, and with b2=-30 -> 70 >= 65!)
+    b2[3] = -30;
+    b2[1] = 20; // Baseline competitor that never spikes if vth2=65? Wait: 20+15=35+26=61.. so keep b2[1]=5 (<20 steady state).
+    b2[1] = 5;
+
+    let model = QuantizedSnn {
+        w1: &w1_mod,
+        b1: &b1_mod,
+        vth1: 100,
+        w2: &w2,
+        b2: &b2,
+        vth2: 65,
+    };
+    let (digit, cnt) = predict_int(&model, &[0x80, 0, 0, 0, 0, 0, 0, 0]);
+    // At t=0: v2[3] clamps from -30 to 0. At t=1: hidden fires -> v2[3] = 0 - 30 + 100 = 70 >= 65 -> spikes!
+    // Without clamping at t=0: v2[3] = -30 - (-30>>2) - 30 + 100 = 47 < 65 (0 spikes, loses to digit 1!).
+    assert_eq!(digit, 3);
+    assert!(cnt[3] > 0);
+}
