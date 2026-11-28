@@ -117,10 +117,8 @@ fn test_negative_clamp_resets_before_subsequent_positive_pulse() {
     let mut w2 = [[0i8; OUT_SIZE]; HID_SIZE];
     w2[0][3] = 100; // fires on hidden spike at t=1 (after t=0 had no spike!)
     let mut b2 = [0i16; OUT_SIZE];
-    b2[3] = -40; // At t=0: v2[3] = -40 -> MUST clamp to 0 (if unclamped: t=1 gives -30 - 40 + 100 = 30 < 65; if clamped: 0 - 40 + 100 = 60, and with b2=-30 -> 70 >= 65!)
     b2[3] = -30;
-    b2[1] = 20; // Baseline competitor that never spikes if vth2=65? Wait: 20+15=35+26=61.. so keep b2[1]=5 (<20 steady state).
-    b2[1] = 5;
+    b2[1] = 5; // Baseline competitor stays below threshold (steady state < 20 < vth2=65).
 
     let model = QuantizedSnn {
         w1: &w1_mod,

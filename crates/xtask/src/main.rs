@@ -6,7 +6,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use snn_core::{default_model, pack_cmd_frame, pack_uart_frame, predict_int, CMD_MODE_MATRIX, CMD_MODE_SEG};
-use xtask::{enforce_stc89c52_limits, gunzip_bytes, parse_mem_report, sample_digit_bitmaps};
+use xtask::{
+    check_uart_parity, enforce_stc89c52_limits, gunzip_bytes, parse_build_fw_args,
+    parse_flash_args, parse_mem_report, parse_no_args, parse_test_uart_args, parse_train_args,
+    sample_digit_bitmaps,
+};
 
 const MNIST_FILES: [&str; 4] = [
     "train-images-idx3-ubyte",
@@ -36,13 +40,13 @@ fn run() -> Result<(), String> {
 
     let rest = &args[1..];
     match cmd {
-        "fetch-data" => cmd_fetch_data(),
+        "fetch-data" => cmd_fetch_data(rest),
         "train" => cmd_train(rest),
         "build-fw" => cmd_build_fw(rest),
-        "sim-fw" => cmd_sim_fw(),
+        "sim-fw" => cmd_sim_fw(rest),
         "flash" => cmd_flash(rest),
         "test-uart" => cmd_test_uart(rest),
-        "gui" => cmd_gui(),
+        "gui" => cmd_gui(rest),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -87,7 +91,8 @@ fn run_checked(cmd: &mut Command, label: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_fetch_data() -> Result<(), String> {
+fn cmd_fetch_data(args: &[String]) -> Result<(), String> {
+    parse_no_args("fetch-data", args)?;
     let root = workspace_root();
     let data_dir = root.join("data");
     fs::create_dir_all(&data_dir).map_err(|e| format!("failed to create data/: {e}"))?;
@@ -139,19 +144,19 @@ fn cmd_fetch_data() -> Result<(), String> {
 }
 
 fn cmd_train(args: &[String]) -> Result<(), String> {
+    let use_keil = parse_train_args(args)?;
     let root = workspace_root();
     let mut cmd = Command::new("cargo");
     cmd.current_dir(&root)
         .args(["run", "--release", "-p", "snn-train"]);
-    if args.iter().any(|a| a == "--keil") {
+    if use_keil {
         cmd.args(["--", "--keil"]);
     }
     run_checked(&mut cmd, "cargo run --release -p snn-train")
 }
 
 fn cmd_build_fw(args: &[String]) -> Result<(), String> {
-    let use_11m0592 = args.iter().any(|a| a == "--11m0592");
-    let use_keil = args.iter().any(|a| a == "--keil");
+    let (use_11m0592, use_keil) = parse_build_fw_args(args)?;
 
     if use_keil {
         return Err(
@@ -250,7 +255,8 @@ fn cmd_build_fw(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_sim_fw() -> Result<(), String> {
+fn cmd_sim_fw(args: &[String]) -> Result<(), String> {
+    parse_no_args("sim-fw", args)?;
     let root = workspace_root();
     let ihx_path = root.join("firmware-c51").join("build").join("main.ihx");
     if !ihx_path.exists() {
@@ -271,19 +277,24 @@ fn cmd_sim_fw() -> Result<(), String> {
 
     let digits = sample_digit_bitmaps();
     let model = default_model();
+    // Exercises protocol marker bytes (0xAA, 0xAC, 0x55) inside payload; uses 0xFE instead of
+    // 0xFF because uCsim/s51 0.9.9 drops 0xFF bytes when reading `-S uart=0,in=...` files.
+    let marker_img: [u8; 8] = [0xAA, 0xAC, 0x55, 0x00, 0xFE, 0xAA, 0x55, 0xAC];
     let (exp_0, _) = predict_int(&model, &digits[0]);
     let (exp_5, _) = predict_int(&model, &digits[5]);
+    let (exp_marker, _) = predict_int(&model, &marker_img);
 
     let mut payload = Vec::new();
     payload.extend_from_slice(&pack_cmd_frame(CMD_MODE_MATRIX));
     payload.extend_from_slice(&pack_uart_frame(&digits[0]));
     payload.extend_from_slice(&pack_uart_frame(&digits[5]));
+    payload.extend_from_slice(&pack_uart_frame(&marker_img));
     payload.extend_from_slice(&pack_cmd_frame(CMD_MODE_SEG));
     fs::write(&in_path, &payload)
         .map_err(|e| format!("failed to write {}: {e}", in_path.display()))?;
     let _ = fs::remove_file(&out_path);
 
-    let script_cmds = "step 1800 ms\nquit\n";
+    let script_cmds = "step 2200 ms\nquit\n";
     let mut output = None;
     for sim_bin in ["s51", "ucsim_51"] {
         let mut child = match Command::new(sim_bin)
@@ -332,7 +343,7 @@ fn cmd_sim_fw() -> Result<(), String> {
     }
 
     let rx = fs::read(&out_path).unwrap_or_default();
-    let expected = [b'M', b'0' + exp_0, b'0' + exp_5, b'S'];
+    let expected = [b'M', b'0' + exp_0, b'0' + exp_5, b'0' + exp_marker, b'S'];
     println!(
         "s51 simulation UART TX ({} bytes): {:?} | expected: {:?}",
         rx.len(),
@@ -349,19 +360,7 @@ fn cmd_sim_fw() -> Result<(), String> {
 }
 
 fn cmd_flash(args: &[String]) -> Result<(), String> {
-    let mut port: Option<&str> = None;
-    let mut mode_6t = false;
-    for arg in args {
-        if arg == "--6t" {
-            mode_6t = true;
-        } else if !arg.starts_with('-') && port.is_none() {
-            port = Some(arg.as_str());
-        } else {
-            return Err(format!("unexpected flash argument `{arg}`"));
-        }
-    }
-
-    let port = port.ok_or_else(|| "usage: cargo xtask flash <port> [--6t]".to_string())?;
+    let (port, mode_6t) = parse_flash_args(args)?;
     let hex_path = workspace_root()
         .join("firmware-c51")
         .join("build")
@@ -392,18 +391,7 @@ fn cmd_flash(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_test_uart(args: &[String]) -> Result<(), String> {
-    let port_name = args
-        .first()
-        .ok_or_else(|| "usage: cargo xtask test-uart <port> [baud]".to_string())?;
-    let baud: u32 = match args.get(1) {
-        Some(b) => b
-            .parse::<u32>()
-            .map_err(|_| format!("invalid baud rate `{b}`"))?,
-        None => 4800,
-    };
-    if baud == 0 {
-        return Err("baud rate must be greater than 0".to_string());
-    }
+    let (port_name, baud) = parse_test_uart_args(args)?;
 
     println!("Opening {port_name} at {baud} bps ...");
     let mut port = serialport::new(port_name, baud)
@@ -421,9 +409,13 @@ fn cmd_test_uart(args: &[String]) -> Result<(), String> {
         println!("Mode ack: {:?}", ack[0] as char);
     }
 
+    let model = default_model();
     let patterns = sample_digit_bitmaps();
-    let mut ok_count = 0usize;
+    let mut label_matches = 0usize;
+    let mut parity_matches = 0usize;
+    let mut parity_mismatches = Vec::new();
     for (digit, bitmap) in patterns.iter().enumerate() {
+        let (expected_digit, _) = predict_int(&model, bitmap);
         let frame = pack_uart_frame(bitmap);
         let t0 = Instant::now();
         port.write_all(&frame)
@@ -435,11 +427,21 @@ fn cmd_test_uart(args: &[String]) -> Result<(), String> {
             .map_err(|e| format!("UART read failed for digit {digit}: {e}"))?;
         let elapsed = t0.elapsed().as_millis();
         let ch = resp[0] as char;
-        let matched = ch.to_digit(10) == Some(digit as u32);
-        if matched {
-            ok_count += 1;
+        let check = check_uart_parity(digit as u8, expected_digit, resp[0]);
+        if check.label_matched {
+            label_matches += 1;
         }
-        println!("Digit {digit} -> MCU replied '{ch}' ({elapsed} ms)");
+        if check.parity_matched {
+            parity_matches += 1;
+        } else {
+            parity_mismatches.push(format!(
+                "sample {digit}: MCU replied '{ch}' (0x{:02X}), snn-core predicted {expected_digit}",
+                resp[0]
+            ));
+        }
+        println!(
+            "Digit {digit} -> MCU replied '{ch}', snn-core={expected_digit} ({elapsed} ms)"
+        );
     }
 
     // Exercise 7-segment mode command helper and verify ack, then restore matrix mode.
@@ -452,11 +454,20 @@ fn cmd_test_uart(args: &[String]) -> Result<(), String> {
     let _ = port.write_all(&mode_cmd).and_then(|_| port.flush());
     let _ = port.read_exact(&mut ack);
 
-    println!("UART test finished: {ok_count}/10 patterns matched expected digit");
+    println!(
+        "UART test finished: label matches: {label_matches}/10, MCU/snn-core parity: {parity_matches}/10"
+    );
+    if !parity_mismatches.is_empty() {
+        return Err(format!(
+            "MCU/snn-core parity mismatch ({parity_matches}/10): {}",
+            parity_mismatches.join("; ")
+        ));
+    }
     Ok(())
 }
 
-fn cmd_gui() -> Result<(), String> {
+fn cmd_gui(args: &[String]) -> Result<(), String> {
+    parse_no_args("gui", args)?;
     let root = workspace_root();
     let mut cmd = Command::new("cargo");
     cmd.current_dir(&root)

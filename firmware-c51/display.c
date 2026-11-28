@@ -128,6 +128,7 @@ void display_tick_1ms(void) {
             if (s_k3_cnt == 20U && s_k3_latched == 0U) {
                 s_k3_latched = 1U;
                 s_mode = (s_mode == MODE_MATRIX) ? MODE_SEG : MODE_MATRIX;
+                s_scan_idx = 0U;
             }
         }
     } else {

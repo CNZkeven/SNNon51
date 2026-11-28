@@ -2,7 +2,11 @@ use std::io::Write;
 
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use xtask::{enforce_stc89c52_limits, gunzip_bytes, parse_mem_report, MemSummary};
+use xtask::{
+    check_uart_parity, enforce_stc89c52_limits, gunzip_bytes, parse_build_fw_args,
+    parse_flash_args, parse_mem_report, parse_no_args, parse_test_uart_args, parse_train_args,
+    MemSummary, UartParityCheck,
+};
 
 const SAMPLE_SDCC_MEM: &str = r#"Internal RAM layout:
       0 1 2 3 4 5 6 7 8 9 A B C D E F
@@ -114,4 +118,87 @@ fn test_gunzip_bytes_roundtrip_and_invalid_input() {
     assert_eq!(decoded, original);
 
     assert!(gunzip_bytes(b"not valid gzip data").is_err());
+}
+
+fn args(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_string()).collect()
+}
+
+#[test]
+fn test_cli_arg_validation_accepts_valid_and_rejects_unexpected() {
+    assert!(parse_no_args("sim-fw", &[]).is_ok());
+    assert!(parse_no_args("sim-fw", &args(&["--extra"])).is_err());
+    assert!(parse_no_args("gui", &[]).is_ok());
+    assert!(parse_no_args("gui", &args(&["extra"])).is_err());
+
+    assert_eq!(parse_train_args(&[]), Ok(false));
+    assert_eq!(parse_train_args(&args(&["--keil"])), Ok(true));
+    assert!(parse_train_args(&args(&["--unknown"])).is_err());
+    assert!(parse_train_args(&args(&["extra"])).is_err());
+
+    assert_eq!(parse_build_fw_args(&[]), Ok((false, false)));
+    assert_eq!(parse_build_fw_args(&args(&["--11m0592"])), Ok((true, false)));
+    assert_eq!(parse_build_fw_args(&args(&["--keil"])), Ok((false, true)));
+    assert_eq!(
+        parse_build_fw_args(&args(&["--11m0592", "--keil"])),
+        Ok((true, true))
+    );
+    assert!(parse_build_fw_args(&args(&["--6t"])).is_err());
+    assert!(parse_build_fw_args(&args(&["extra"])).is_err());
+
+    assert_eq!(parse_flash_args(&args(&["COM3"])), Ok(("COM3", false)));
+    assert_eq!(parse_flash_args(&args(&["COM3", "--6t"])), Ok(("COM3", true)));
+    assert!(parse_flash_args(&[]).is_err());
+    assert!(parse_flash_args(&args(&["COM3", "--bad"])).is_err());
+
+    assert_eq!(parse_test_uart_args(&args(&["COM3"])), Ok(("COM3", 4800)));
+    assert_eq!(
+        parse_test_uart_args(&args(&["/dev/ttyUSB0", "9600"])),
+        Ok(("/dev/ttyUSB0", 9600))
+    );
+    assert!(parse_test_uart_args(&[]).is_err());
+    assert!(parse_test_uart_args(&args(&["--help"])).is_err());
+    assert!(parse_test_uart_args(&args(&["COM3", "--baud"])).is_err());
+    assert!(parse_test_uart_args(&args(&["COM3", "0"])).is_err());
+    assert!(parse_test_uart_args(&args(&["COM3", "abc"])).is_err());
+    assert!(parse_test_uart_args(&args(&["COM3", "4800", "extra"])).is_err());
+}
+
+#[test]
+fn test_check_uart_parity_distinguishes_label_and_model_parity() {
+    assert_eq!(
+        check_uart_parity(5, 5, b'5'),
+        UartParityCheck {
+            mcu_digit: Some(5),
+            label_matched: true,
+            parity_matched: true,
+        }
+    );
+    // Label mismatch but bit-exact hardware parity with snn-core:
+    assert_eq!(
+        check_uart_parity(5, 3, b'3'),
+        UartParityCheck {
+            mcu_digit: Some(3),
+            label_matched: false,
+            parity_matched: true,
+        }
+    );
+    // Hardware parity mismatch:
+    assert_eq!(
+        check_uart_parity(5, 5, b'3'),
+        UartParityCheck {
+            mcu_digit: Some(3),
+            label_matched: false,
+            parity_matched: false,
+        }
+    );
+    // Non-digit reply:
+    assert_eq!(
+        check_uart_parity(5, 5, b'?'),
+        UartParityCheck {
+            mcu_digit: None,
+            label_matched: false,
+            parity_matched: false,
+        }
+    );
 }

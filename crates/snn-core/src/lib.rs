@@ -80,7 +80,7 @@ pub fn preprocess_28x28_to_8x8(img: &[u8; 784]) -> [u8; 8] {
 
     let mut packed = [0u8; 8];
     // 4x4 subsampling per output pixel (equivalent to area downsampling).
-    for oy in 0..8 {
+    for (oy, packed_row) in packed.iter_mut().enumerate() {
         let mut row_bits = 0u8;
         for ox in 0..8 {
             let mut sum = 0u32;
@@ -102,7 +102,7 @@ pub fn preprocess_28x28_to_8x8(img: &[u8; 784]) -> [u8; 8] {
                 row_bits |= 0x80 >> ox;
             }
         }
-        packed[oy] = row_bits;
+        *packed_row = row_bits;
     }
     packed
 }

@@ -20,8 +20,8 @@
 #define T0_RELOAD_L 0x18U
 #endif
 
-/* UART 16-byte RX ring buffer (power of 2). */
-#define RX_BUF_SIZE 16U
+/* UART 32-byte RX ring buffer (power of 2) to absorb back-to-back frames during inference. */
+#define RX_BUF_SIZE 32U
 
 static volatile uint8_t rx_buf[RX_BUF_SIZE];
 static volatile uint8_t rx_head = 0;

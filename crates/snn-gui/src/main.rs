@@ -265,8 +265,7 @@ impl SnnDrawApp {
         painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(20, 20, 24));
 
         let cell = rect.width() / 8.0;
-        for row in 0..8 {
-            let byte = self.bitmap_8x8[row];
+        for (row, &byte) in self.bitmap_8x8.iter().enumerate() {
             for col in 0..8 {
                 let lit = (byte & (0x80 >> col)) != 0;
                 let center = egui::pos2(

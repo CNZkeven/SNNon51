@@ -51,7 +51,7 @@ fn test_float_snn_learns_toy_two_class_patterns() {
     let mut x2 = [0.0f32; IN_SIZE];
     for i in 0..8 {
         x1[i * 8 + 4] = 1.0; // class 0
-        x2[1 * 8 + i] = 1.0; // class 9
+        x2[8 + i] = 1.0; // class 9
     }
     let (mut mw1, mut vw1) = ([[0.0f32; HID_SIZE]; IN_SIZE], [[0.0f32; HID_SIZE]; IN_SIZE]);
     let (mut mb1, mut vb1) = ([0.0f32; HID_SIZE], [0.0f32; HID_SIZE]);

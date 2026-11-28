@@ -154,3 +154,113 @@ pub fn sample_digit_bitmaps() -> [[u8; 8]; 10] {
         [0x3C, 0x66, 0x66, 0x3E, 0x06, 0x0C, 0x38, 0x00], // 9
     ]
 }
+
+/// Validates that a subcommand taking no arguments receives none.
+pub fn parse_no_args(cmd: &str, args: &[String]) -> Result<(), String> {
+    if let Some(unexpected) = args.first() {
+        return Err(format!(
+            "unexpected {cmd} argument `{unexpected}`; usage: cargo xtask {cmd}"
+        ));
+    }
+    Ok(())
+}
+
+/// Parses arguments for `cargo xtask train [--keil]`, returning `use_keil`.
+pub fn parse_train_args(args: &[String]) -> Result<bool, String> {
+    let mut use_keil = false;
+    for arg in args {
+        if arg == "--keil" {
+            use_keil = true;
+        } else {
+            return Err(format!(
+                "unexpected train argument `{arg}`; usage: cargo xtask train [--keil]"
+            ));
+        }
+    }
+    Ok(use_keil)
+}
+
+/// Parses arguments for `cargo xtask build-fw [--11m0592] [--keil]`, returning `(use_11m0592, use_keil)`.
+pub fn parse_build_fw_args(args: &[String]) -> Result<(bool, bool), String> {
+    let mut use_11m0592 = false;
+    let mut use_keil = false;
+    for arg in args {
+        match arg.as_str() {
+            "--11m0592" => use_11m0592 = true,
+            "--keil" => use_keil = true,
+            _ => {
+                return Err(format!(
+                    "unexpected build-fw argument `{arg}`; usage: cargo xtask build-fw [--11m0592] [--keil]"
+                ));
+            }
+        }
+    }
+    Ok((use_11m0592, use_keil))
+}
+
+/// Parses arguments for `cargo xtask flash <port> [--6t]`, returning `(port, mode_6t)`.
+pub fn parse_flash_args(args: &[String]) -> Result<(&str, bool), String> {
+    let mut port: Option<&str> = None;
+    let mut mode_6t = false;
+    for arg in args {
+        if arg == "--6t" {
+            mode_6t = true;
+        } else if !arg.starts_with('-') && port.is_none() {
+            port = Some(arg.as_str());
+        } else {
+            return Err(format!("unexpected flash argument `{arg}`"));
+        }
+    }
+    let port = port.ok_or_else(|| "usage: cargo xtask flash <port> [--6t]".to_string())?;
+    Ok((port, mode_6t))
+}
+
+/// Parses arguments for `cargo xtask test-uart <port> [baud]`, returning `(port, baud)`.
+pub fn parse_test_uart_args(args: &[String]) -> Result<(&str, u32), String> {
+    let mut port: Option<&str> = None;
+    let mut baud: Option<u32> = None;
+
+    for arg in args {
+        if arg.starts_with('-') {
+            return Err(format!(
+                "unexpected test-uart argument `{arg}`; usage: cargo xtask test-uart <port> [baud]"
+            ));
+        }
+        if port.is_none() {
+            port = Some(arg.as_str());
+        } else if baud.is_none() {
+            let parsed = arg
+                .parse::<u32>()
+                .map_err(|_| format!("invalid baud rate `{arg}`"))?;
+            if parsed == 0 {
+                return Err("baud rate must be greater than 0".to_string());
+            }
+            baud = Some(parsed);
+        } else {
+            return Err(format!(
+                "unexpected test-uart argument `{arg}`; usage: cargo xtask test-uart <port> [baud]"
+            ));
+        }
+    }
+
+    let port = port.ok_or_else(|| "usage: cargo xtask test-uart <port> [baud]".to_string())?;
+    Ok((port, baud.unwrap_or(4800)))
+}
+
+/// Result of comparing one MCU UART prediction byte against both the bitmap label and `snn_core::predict_int`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UartParityCheck {
+    pub mcu_digit: Option<u8>,
+    pub label_matched: bool,
+    pub parity_matched: bool,
+}
+
+/// Evaluates an MCU UART reply byte (`b'0'..=b'9'`) against the expected label and `predict_int` output.
+pub fn check_uart_parity(expected_label: u8, model_pred: u8, reply_byte: u8) -> UartParityCheck {
+    let mcu_digit = (reply_byte as char).to_digit(10).map(|d| d as u8);
+    UartParityCheck {
+        mcu_digit,
+        label_matched: mcu_digit == Some(expected_label),
+        parity_matched: mcu_digit == Some(model_pred),
+    }
+}

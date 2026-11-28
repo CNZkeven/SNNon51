@@ -362,7 +362,7 @@ fn exchange_byte(
 fn send_image_cmd(transport: Option<&mut Box<dyn SerialTransport>>, img: &[u8; 8]) -> SerialEvent {
     let frame = pack_uart_frame(img);
     match exchange_byte(transport, &frame) {
-        Ok((b, latency_ms)) if (b'0'..=b'9').contains(&b) => SerialEvent::Prediction {
+        Ok((b, latency_ms)) if b.is_ascii_digit() => SerialEvent::Prediction {
             digit: b - b'0',
             latency_ms,
         },
