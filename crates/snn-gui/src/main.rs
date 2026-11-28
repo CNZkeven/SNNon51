@@ -41,6 +41,7 @@ struct SnnDrawApp {
     ports: Vec<String>,
     selected_port: String,
     baud_rate: u32,
+    connecting: bool,
     connected_info: Option<(String, u32)>,
     mcu_result: Option<(u8, u64)>,
     display_mode: u8,
@@ -67,6 +68,7 @@ impl SnnDrawApp {
             ports,
             selected_port,
             baud_rate: 4800,
+            connecting: false,
             connected_info: None,
             mcu_result: None,
             display_mode: CMD_MODE_MATRIX,
@@ -117,10 +119,12 @@ impl SnnDrawApp {
         while let Some(evt) = self.worker.try_recv() {
             match evt {
                 SerialEvent::Connected { port, baud } => {
+                    self.connecting = false;
                     self.connected_info = Some((port.clone(), baud));
                     self.push_log(format!("CONNECTED {port} @ {baud} bps"));
                 }
                 SerialEvent::Disconnected => {
+                    self.connecting = false;
                     self.connected_info = None;
                     self.mcu_result = None;
                     self.push_log("DISCONNECTED");
@@ -135,6 +139,7 @@ impl SnnDrawApp {
                     self.push_log(format!("RX ACK: {ack}"));
                 }
                 SerialEvent::Error(msg) => {
+                    self.connecting = false;
                     self.push_log(format!("ERR: {msg}"));
                 }
             }
@@ -394,15 +399,29 @@ impl SnnDrawApp {
                     let _ = self.worker.send(SerialCommand::Disconnect);
                 }
             } else {
-                let can_connect = !self.selected_port.is_empty();
+                let can_connect = !self.selected_port.is_empty() && !self.connecting;
+                let btn_label = if self.connecting {
+                    "Connecting..."
+                } else {
+                    "Connect"
+                };
                 if ui
-                    .add_enabled(can_connect, egui::Button::new("Connect"))
+                    .add_enabled(can_connect, egui::Button::new(btn_label))
                     .clicked()
                 {
-                    let _ = self.worker.send(SerialCommand::Connect {
+                    match self.worker.send(SerialCommand::Connect {
                         port: self.selected_port.clone(),
                         baud: self.baud_rate,
-                    });
+                    }) {
+                        Ok(()) => {
+                            self.connecting = true;
+                            self.push_log(format!(
+                                "Connecting to {} @ {}...",
+                                self.selected_port, self.baud_rate
+                            ));
+                        }
+                        Err(e) => self.push_log(format!("ERR: {e}")),
+                    }
                 }
             }
 
@@ -412,6 +431,9 @@ impl SnnDrawApp {
                         egui::Color32::from_rgb(90, 220, 120),
                         format!("Online: {port} @ {baud}"),
                     );
+                }
+                None if self.connecting => {
+                    ui.colored_label(egui::Color32::from_rgb(240, 180, 60), "Connecting...");
                 }
                 None => {
                     ui.colored_label(egui::Color32::GRAY, "Offline");
@@ -496,7 +518,7 @@ impl SnnDrawApp {
 impl eframe::App for SnnDrawApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_serial_events();
-        if self.connected_info.is_some() {
+        if self.connected_info.is_some() || self.connecting {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
 
