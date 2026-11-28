@@ -52,9 +52,15 @@ static const uint8_t __code SEG_DIGITS[10] = {
 
 static void hc595_send(uint8_t dat) {
     uint8_t i;
+    /*
+     * Row bit mapping: the font uses bit0 = top row (DPa) .. bit7 = bottom row (DPh).
+     * On the tested A2 board, 74HC595 Q0 drives the bottom row and Q7 the top row,
+     * so shift out LSB first: bit0 enters first and ends up on Q7 (top row).
+     * Sending MSB first would vertically flip every glyph.
+     */
     for (i = 0; i < 8; i++) {
-        HC595_SER = (dat >> 7) & 1U;
-        dat <<= 1;
+        HC595_SER = dat & 1U;
+        dat >>= 1;
         HC595_SRCLK = 1;
         nop_delay();
         HC595_SRCLK = 0;
