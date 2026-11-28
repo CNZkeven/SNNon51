@@ -1,0 +1,7 @@
+[package]
+name = "snn-train"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+snn-core = { path = "../snn-core" }
